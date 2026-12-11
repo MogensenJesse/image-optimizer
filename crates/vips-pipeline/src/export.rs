@@ -66,13 +66,19 @@ pub fn export(src: &Source, orientation: Option<u32>, out: &Output, path: &str) 
     // The box is meant for the upright photo; thumbnail sees it as stored.
     let (w, h) = if matches!(orientation, Some(6 | 8)) { (h, w) } else { (w, h) };
     let image = thumbnail(src, w, h, orientation.is_some())?;
-    let image = match orientation {
-        Some(3) => ops::rot(&image, Angle::D180),
-        Some(6) => ops::rot(&image, Angle::D90),
-        Some(8) => ops::rot(&image, Angle::D270),
-        _ => Ok(image),
-    }
-    .map_err(|_| vips_err("Rotate failed"))?;
+    let angle = match orientation {
+        Some(3) => Some(Angle::D180),
+        Some(6) => Some(Angle::D90),
+        Some(8) => Some(Angle::D270),
+        _ => None,
+    };
+    let image = match angle {
+        // rot reads out of order, and thumbnail loads for sequential reads only.
+        Some(angle) => VipsImage::image_copy_memory(image)
+            .and_then(|whole| ops::rot(&whole, angle))
+            .map_err(|_| vips_err("Rotate failed"))?,
+        None => image,
+    };
     let (image, profile) = match out.profile {
         Profile::Srgb => (to_srgb_if_profiled(image)?, "sRGB"),
         Profile::P3 => (to_profile(&image, "p3")?, "p3"),
@@ -227,6 +233,21 @@ mod tests {
         let path = dir.join("turned.avif");
         export(&Source::Bytes(&src), Some(6), &out(Fit::Width(10), ImageFormat::Avif, Profile::Srgb), path.to_str().unwrap()).unwrap();
         assert_eq!(size(&path), (10, 20));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A camera-sized preview, turned at full size: the turn reads the photo
+    /// out of order, which a sequentially loaded image can't serve.
+    #[test]
+    fn a_full_size_preview_turns_every_way() {
+        init_vips();
+        let dir = unique_dir("turn-full");
+        let src = jpeg(6016, 4016);
+        for o in [3, 6, 8] {
+            let path = dir.join(format!("turned-{o}.png"));
+            export(&Source::Bytes(&src), Some(o), &out(Fit::Full, ImageFormat::Png, Profile::Srgb), path.to_str().unwrap()).unwrap();
+            assert_eq!(size(&path), if o == 3 { (6016, 4016) } else { (4016, 6016) });
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
