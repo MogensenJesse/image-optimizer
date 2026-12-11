@@ -35,12 +35,22 @@ Tauri 2 with a minimal Tokio runtime (`spawn_blocking` only).
 | -------------------- | --------------------------------------------------------------------------------------------- |
 | `main.rs`            | Entry point: logging, plugins, the command handler, libvips startup, vibrancy on macOS        |
 | `commands.rs`        | The `optimize_images` command                                                                 |
-| `error.rs`           | `OptimizerError` (validation / processing / format), serialized as a plain string for the UI  |
-| `types.rs`           | `ImageSettings`, `ImageFormat`, `OutputFormat`, `ResizeMode`, `BatchProgress`, `BatchSummary` |
-| `optimize/mod.rs`    | `VipsRuntime`, the parallel batch runner and output planning                                  |
-| `optimize/raster.rs` | Load, orient, colour-convert, resize                                                          |
-| `optimize/encode.rs` | Quality setting to format-specific save options                                               |
+| `error.rs`           | Re-exports the pipeline crate's `OptimizerError`                                              |
+| `types.rs`           | `BatchProgress`, `BatchSummary`; re-exports the crate's `ImageSettings` and `ImageFormat`     |
+| `optimize/mod.rs`    | The parallel batch runner and output planning                                                 |
 | `optimize/svg.rs`    | SVG minification with oxvg                                                                    |
+
+The libvips pipeline itself is the `vips-pipeline` crate in `crates/vips-pipeline/`, shared with Index (a photo
+browser that exports through it):
+
+| File          | Role                                                                                                  |
+| ------------- | ----------------------------------------------------------------------------------------------------- |
+| `lib.rs`      | `VipsRuntime`, `set_concurrency`, `Outcome`                                                           |
+| `error.rs`    | `OptimizerError` (validation / processing / format), serialized as a plain string for the UI          |
+| `types.rs`    | `ImageSettings`, `ImageFormat`, `OutputFormat`, `ResizeMode`                                          |
+| `raster.rs`   | `optimize`: load, orient, colour-convert, resize                                                      |
+| `encode.rs`   | Quality setting to format-specific save options, and the colour profile the file is tagged with       |
+| `export.rs`   | `export`: one photo (a file or bytes) to one file at a size, format and colour profile (sRGB, P3, own) |
 
 ### Command contract
 
@@ -94,8 +104,8 @@ Trellis quantisation is off below quality 100 because it made a 200-photo batch 
 ## Native libraries
 
 - **`vendor/libvips-rs/`**: libvips-rs 8.15.1, vendored and patched: fixed-width integer types for Windows, `thumbnail*` wrappers that skip empty profile strings, three small accessors (`get_orientation`, `orientation_swaps_dims`, `has_icc_profile`) and version-tolerant `jpegsave`, `pngsave`, `webpsave`, `heifsave` and `thumbnail` wrappers (see below). It must not be replaced by the crates.io copy.
-- **`src-tauri/libvips_compat.c`**: a small C shim (Windows only) that provides symbols removed or renamed between libvips 8.15, which the bindings were generated against, and the 8.18.7 binaries that are linked.
-- **`src-tauri/build.rs`**: on Windows links `vendor/libvips-native/lib` (or `VIPS_DIR`) and stops with download instructions when it is missing; in debug builds it also copies the DLLs next to the executables. On macOS and Linux it takes the flags from `pkg-config vips`.
+- **`crates/vips-pipeline/libvips_compat.c`**: a small C shim (Windows only) that provides symbols removed or renamed between libvips 8.15, which the bindings were generated against, and the 8.18.7 binaries that are linked.
+- **`crates/vips-pipeline/build.rs`**: on Windows links `vendor/libvips-native/lib` (or `VIPS_DIR`) and stops with download instructions when it is missing; in debug builds it also copies the DLLs next to the executables. On macOS and Linux it takes the flags from `pkg-config vips`. It emits `rustc-link-lib`/`rustc-link-search`, so the link reaches every app that depends on the crate, and passes the libvips folder on as `DEP_VIPS_ROOT` (`links = "vips"`).
 - **Bundling**: Windows ships the DLLs as bundle resources that `src-tauri/windows/hooks.nsh` copies next to the exe at install time. macOS bundles the dylibs staged by `scripts/collect-macos-dylibs.sh`, one build for Apple Silicon and one for Intel. The Linux `.deb` depends on `libvips42t64` (`libvips42` on older distributions) and the AppImage bundles libvips.
 
 ### Older libvips

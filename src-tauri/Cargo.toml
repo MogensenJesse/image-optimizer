@@ -8,7 +8,6 @@ edition = "2024"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-cc = "1"
 
 # Optimize release builds
 [profile.release]
@@ -43,16 +42,11 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2.0"
 window-vibrancy = "0.8"
-libvips = { package = "libvips-rs", version = "=8.15.1" }
+# libvips load, resize, colour and encode; shared with Index
+vips-pipeline = { path = "../crates/vips-pipeline" }
 oxvg_optimiser = "0.0.9"
 oxvg_ast = { version = "0.0.9", features = ["roxmltree"] }
 
 # Auto-update and persistent settings
 tauri-plugin-updater = "2"
 tauri-plugin-store = "2"
-
-# Override libvips-rs with a vendored patch that fixes Windows type-size mismatches.
-# The upstream crate uses c_ulong/c_long for gsize/gint64 which are 32-bit on MSVC,
-# causing type errors. The patch replaces these with fixed-width equivalents.
-[patch.crates-io]
-libvips-rs = { path = "../vendor/libvips-rs" }

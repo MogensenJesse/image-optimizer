@@ -12,7 +12,7 @@ use crate::error::{OptimizerError, OptimizerResult};
 use crate::types::{ImageFormat, ImageSettings, Resize, ResizeMode};
 
 /// libvips' maximum coordinate; used as "no limit" for the unconstrained side.
-const NO_LIMIT: i32 = 10_000_000;
+pub(crate) const NO_LIMIT: i32 = 10_000_000;
 
 /// Optimises one raster image synchronously via libvips.
 ///
@@ -50,7 +50,7 @@ pub fn optimize(input_path: &str, output_path: &str, settings: &ImageSettings) -
     };
 
     let image = to_srgb_if_profiled(image)?;
-    save_image_as(&image, output_path, output_format, settings.quality)?;
+    save_image_as(&image, output_path, output_format, settings.quality, "sRGB")?;
 
     let optimized_size = std::fs::metadata(output_path)
         .map(|m| m.len())
@@ -134,7 +134,7 @@ fn thumbnail_file(path: &str, target_w: i32, target_h: i32, mode: ResizeMode) ->
 
 // ── Orientation and colour ────────────────────────────────────────────────────────────
 
-fn vips_err(context: &str) -> OptimizerError {
+pub(crate) fn vips_err(context: &str) -> OptimizerError {
     OptimizerError::processing(format!("{context}: {}", vips_error_buffer_string()))
 }
 
@@ -158,10 +158,17 @@ fn auto_rotate(img: VipsImage) -> OptimizerResult<VipsImage> {
 /// Savers strip the profile, so wide-gamut photos (Display-P3, AdobeRGB) would
 /// otherwise look washed out. Images without a profile, and thumbnails (which
 /// already come out as profile-free sRGB), pass through untouched.
-fn to_srgb_if_profiled(img: VipsImage) -> OptimizerResult<VipsImage> {
+pub(crate) fn to_srgb_if_profiled(img: VipsImage) -> OptimizerResult<VipsImage> {
     if !img.has_icc_profile() {
         return Ok(img);
     }
+    to_profile(&img, "sRGB")
+}
+
+/// Converts an image into a colour profile (a file, or libvips' built-in
+/// "sRGB" or "p3") from its embedded profile, or from sRGB when it has none.
+/// The result carries the new profile.
+pub(crate) fn to_profile(img: &VipsImage, profile: &str) -> OptimizerResult<VipsImage> {
     let opts = ops::IccTransformOptions {
         embedded: true,
         // The wrapper always passes input-profile, and an empty string would be
@@ -169,7 +176,7 @@ fn to_srgb_if_profiled(img: VipsImage) -> OptimizerResult<VipsImage> {
         input_profile: "sRGB".to_string(),
         ..ops::IccTransformOptions::default()
     };
-    ops::icc_transform_with_opts(&img, "sRGB", &opts)
+    ops::icc_transform_with_opts(img, profile, &opts)
         .map_err(|_| vips_err("Colour profile conversion failed"))
 }
 

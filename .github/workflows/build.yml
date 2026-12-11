@@ -102,6 +102,13 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
+      # The shared pipeline crate (also used by Index). Its export tests use
+      # libvips' built-in Display P3 profile, which libvips 8.12 lacks.
+      - name: Pipeline crate tests
+        if: matrix.platform != 'ubuntu-22.04'
+        working-directory: crates/vips-pipeline
+        run: cargo clippy --all-targets -- -D warnings && cargo test
+
   build-tauri:
     permissions:
       contents: write

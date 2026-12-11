@@ -1,0 +1,18 @@
+[package]
+name = "vips-pipeline"
+version = "0.1.0"
+description = "The libvips image pipeline shared by Image Optimizer and Index"
+edition = "2024"
+publish = false
+# Lets a dependent's build script find the libvips folder as DEP_VIPS_ROOT (to bundle its DLLs).
+links = "vips"
+
+[dependencies]
+# Vendored and patched: fixes Windows type-size mismatches and older-libvips options (see vendor/libvips-rs).
+libvips = { package = "libvips-rs", path = "../../vendor/libvips-rs" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2.0"
+tracing = "0.1"
+
+[build-dependencies]
+cc = "1"

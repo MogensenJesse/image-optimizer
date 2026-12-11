@@ -1,20 +1,16 @@
-//! Image optimization: batch runner, output planning and the libvips runtime.
+//! Image optimization: batch runner and output planning.
 //!
-//! Raster images are processed via libvips; SVG files are optimized with oxvg.
+//! Raster images go through the libvips pipeline of the `vips-pipeline` crate
+//! (shared with Index); SVG files are optimized with oxvg.
 //! A batch is spread over a few worker threads, because the encoders (mozjpeg,
 //! libpng, libwebp) are single-threaded and libvips' own thread pool only
 //! speeds up pixel work.
 //!
-//! - [`raster`]: load, orient, colour-convert and resize
-//! - [`encode`]: quality setting → format-specific save options
 //! - [`svg`]: SVG minification
 
-mod encode;
-mod raster;
 mod svg;
 
 use std::collections::HashSet;
-use std::ffi::CStr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -24,6 +20,8 @@ use tracing::{debug, warn};
 
 use crate::error::{OptimizerError, OptimizerResult};
 use crate::types::{BatchProgress, BatchSummary, FileError, ImageFormat, ImageSettings};
+pub use vips_pipeline::VipsRuntime;
+use vips_pipeline::{Outcome, extract_filename};
 
 /// Upper bound on concurrent images: large AVIF/PNG jobs hold a full decoded
 /// image in memory per worker.
@@ -32,78 +30,7 @@ const MAX_WORKERS: usize = 8;
 /// Failed files reported back to the UI; any further failures are only counted.
 const MAX_REPORTED_ERRORS: usize = 20;
 
-// ── libvips runtime ───────────────────────────────────────────────────────────────────
-
-/// Keeps libvips initialized for the whole app lifetime.
-///
-/// Register it with `App::manage`: libvips shuts down when it is dropped.
-pub struct VipsRuntime(libvips::VipsApp);
-
-// libvips is designed for concurrent use. Individual `VipsImage` values must
-// not be shared between threads, but separate images can be created and
-// processed on separate threads.
-unsafe impl Send for VipsRuntime {}
-unsafe impl Sync for VipsRuntime {}
-
-impl VipsRuntime {
-    pub fn init() -> Self {
-        let vips = libvips::VipsApp::default("image-optimizer")
-            .expect("Failed to initialize libvips");
-        // 0 = let libvips decide based on available CPU cores
-        // (each batch sets its own share, see `run_batch`)
-        vips.concurrency_set(0);
-        // Every file is opened once, so cached operations are never reused
-        vips.cache_set_max(0);
-        debug!("libvips initialized (concurrency: {})", vips.concurency_get());
-        Self(vips)
-    }
-}
-
-/// Reads and clears the global libvips error buffer for diagnostic messages.
-///
-/// Clearing keeps one failure's text from showing up in the next failure's message.
-fn vips_error_buffer_string() -> String {
-    unsafe {
-        let ptr = libvips::bindings::vips_error_buffer();
-        let message = if ptr.is_null() {
-            "unknown error".to_string()
-        } else {
-            CStr::from_ptr(ptr).to_string_lossy().trim().to_string()
-        };
-        libvips::bindings::vips_error_clear();
-        message
-    }
-}
-
-fn extract_filename(path: &str) -> &str {
-    Path::new(path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(path)
-}
-
 // ── Batch runner ──────────────────────────────────────────────────────────────────────
-
-/// Size result of one optimized file.
-struct Outcome {
-    original_bytes: u64,
-    /// Negative when the output is larger than the input
-    saved_bytes: i64,
-}
-
-impl Outcome {
-    /// Computes the savings and logs them.
-    fn new(file_name: &str, original_bytes: u64, optimized_bytes: u64) -> Self {
-        let saved_bytes = original_bytes as i64 - optimized_bytes as i64;
-        let percent = if original_bytes > 0 {
-            saved_bytes as f64 / original_bytes as f64 * 100.0
-        } else {
-            0.0
-        };
-        debug!("'{file_name}' → {saved_bytes} bytes saved ({percent:.1}%)");
-        Self { original_bytes, saved_bytes }
-    }
-}
 
 /// Optimises every file in `paths` and returns the totals.
 ///
@@ -134,8 +61,7 @@ pub fn run_batch(
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     let workers = cores.min(total).clamp(1, MAX_WORKERS);
     // Give each worker an even share of the cores for libvips' own threads.
-    // SAFETY: plain setter on libvips' global thread-pool size.
-    unsafe { libvips::bindings::vips_concurrency_set((cores / workers).max(1) as i32) };
+    vips_pipeline::set_concurrency(cores / workers);
     debug!("Optimizing {total} files with {workers} workers");
 
     let next = AtomicUsize::new(0);
@@ -201,7 +127,7 @@ pub fn run_batch(
 fn optimize_single(input_path: &str, output_path: &str, settings: &ImageSettings) -> OptimizerResult<Outcome> {
     match ImageFormat::from_path(input_path)? {
         ImageFormat::Svg => svg::optimize(input_path, output_path, settings.quality),
-        _ => raster::optimize(input_path, output_path, settings),
+        _ => vips_pipeline::optimize(input_path, output_path, settings),
     }
 }
 
@@ -251,9 +177,9 @@ fn plan_output(path: &str, settings: &ImageSettings, used: &mut HashSet<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{OutputFormat, Resize, ResizeMode};
-    use libvips::VipsImage;
-    use libvips::ops;
+    use vips_pipeline::{OutputFormat, Resize, ResizeMode};
+    use vips_pipeline::libvips::VipsImage;
+    use vips_pipeline::libvips::ops;
     use std::sync::Mutex;
 
     fn settings_for(output_format: OutputFormat) -> ImageSettings {
@@ -367,7 +293,7 @@ mod tests {
             "fixture must carry the orientation tag"
         );
 
-        raster::optimize(input.to_str().unwrap(), output.to_str().unwrap(), &settings()).expect("optimize");
+        vips_pipeline::optimize(input.to_str().unwrap(), output.to_str().unwrap(), &settings()).expect("optimize");
 
         let out = VipsImage::new_from_file(output.to_str().unwrap()).unwrap();
         assert_eq!((out.get_width(), out.get_height()), (20, 40));
@@ -392,7 +318,7 @@ mod tests {
             ] {
                 let output = dir.join(format!("out-{}.{ext}", resize.is_active()));
                 let settings = ImageSettings { resize, ..settings() };
-                raster::optimize(input.to_str().unwrap(), output.to_str().unwrap(), &settings)
+                vips_pipeline::optimize(input.to_str().unwrap(), output.to_str().unwrap(), &settings)
                     .unwrap_or_else(|e| panic!("{ext} (resize {}): {e}", settings.resize.is_active()));
 
                 let out = VipsImage::new_from_file(output.to_str().unwrap()).unwrap();

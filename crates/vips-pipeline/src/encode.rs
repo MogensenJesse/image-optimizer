@@ -31,7 +31,7 @@ fn is_lossless(quality: u8) -> bool {
 /// (200 synthetic 3000x2000 images, 8 cores: 6.0 s vs 9.5 s).
 /// `optimize_scans` only takes effect together with `interlace`; without it the
 /// output was baseline.
-fn save_jpeg(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResult<()> {
+fn save_jpeg(image: &VipsImage, output_path: &str, quality: u8, profile: &str) -> OptimizerResult<()> {
     let lossless = is_lossless(quality);
 
     let opts = ops::JpegsaveOptions {
@@ -44,7 +44,8 @@ fn save_jpeg(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResu
         quant_table: 3,
         // Auto lets libvips pick 4:4:4 at high quality and 4:2:0 at lower quality
         subsample_mode: ForeignSubsample::Auto,
-        keep: ForeignKeep::None,
+        keep: keep(profile),
+        profile: profile.to_string(),
         ..ops::JpegsaveOptions::default()
     };
 
@@ -57,7 +58,7 @@ fn save_jpeg(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResu
 /// At quality 100: lossless, with max deflate compression and adaptive row
 /// filtering. Otherwise: palette quantisation (`effort` and `q` only apply in
 /// this mode) with fast defaults.
-fn save_png(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResult<()> {
+fn save_png(image: &VipsImage, output_path: &str, quality: u8, profile: &str) -> OptimizerResult<()> {
     let lossless = is_lossless(quality);
 
     let opts = ops::PngsaveOptions {
@@ -66,7 +67,8 @@ fn save_png(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResul
         q: quality as i32,
         effort: if lossless { 10 } else { PNG_EFFORT },
         filter: if lossless { ForeignPngFilter::All } else { ForeignPngFilter::None },
-        keep: ForeignKeep::None,
+        keep: keep(profile),
+        profile: profile.to_string(),
         ..ops::PngsaveOptions::default()
     };
 
@@ -77,7 +79,7 @@ fn save_png(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResul
 /// Saves `image` as WebP.
 ///
 /// At quality 100: lossless with max effort. Otherwise: lossy with fast defaults.
-fn save_webp(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResult<()> {
+fn save_webp(image: &VipsImage, output_path: &str, quality: u8, profile: &str) -> OptimizerResult<()> {
     let lossless = is_lossless(quality);
     let q = quality as i32;
 
@@ -88,7 +90,8 @@ fn save_webp(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResu
         effort: if lossless { 6 } else { WEBP_EFFORT },
         min_size: lossless,
         smart_subsample: false,
-        keep: ForeignKeep::None,
+        keep: keep(profile),
+        profile: profile.to_string(),
         ..ops::WebpsaveOptions::default()
     };
 
@@ -103,7 +106,7 @@ fn save_webp(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResu
 /// applies an internal RGB->YCbCr conversion that produced visible color
 /// shifts on some encoder builds (seen with Windows aom/svt-av1 in libvips
 /// 8.18.0; not re-tested on 8.18.7).
-fn save_avif(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResult<()> {
+fn save_avif(image: &VipsImage, output_path: &str, quality: u8, profile: &str) -> OptimizerResult<()> {
     let lossless = is_lossless(quality);
     let near_lossless = quality >= 90;
 
@@ -114,7 +117,8 @@ fn save_avif(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResu
         effort: if lossless { 9 } else { AVIF_EFFORT },
         bitdepth: 8,
         subsample_mode: if near_lossless { ForeignSubsample::Off } else { ForeignSubsample::On },
-        keep: ForeignKeep::None,
+        keep: keep(profile),
+        profile: profile.to_string(),
         ..ops::HeifsaveOptions::default()
     };
 
@@ -122,18 +126,29 @@ fn save_avif(image: &VipsImage, output_path: &str, quality: u8) -> OptimizerResu
         .map_err(|_| OptimizerError::processing(format!("AVIF save failed: {}", vips_error_buffer_string())))
 }
 
-/// Saves `image` to `output_path` in `format`.
+/// The metadata a saved file keeps: none (EXIF, XMP and the image's own colour
+/// profile all go), unless `profile` is empty, which keeps the image's own profile.
+fn keep(profile: &str) -> ForeignKeep {
+    if profile.is_empty() { ForeignKeep::Icc } else { ForeignKeep::None }
+}
+
+/// Saves `image` to `output_path` in `format`, whatever its extension.
+///
+/// `profile` is the colour profile the file is tagged with: a built-in
+/// ("sRGB", "p3") or a file. It only labels the pixels, so convert them to it
+/// first. An empty `profile` embeds the image's own profile, if it has one.
 pub fn save_image_as(
     image: &VipsImage,
     output_path: &str,
     format: ImageFormat,
     quality: u8,
+    profile: &str,
 ) -> OptimizerResult<()> {
     match format {
-        ImageFormat::Jpeg => save_jpeg(image, output_path, quality),
-        ImageFormat::Png => save_png(image, output_path, quality),
-        ImageFormat::WebP => save_webp(image, output_path, quality),
-        ImageFormat::Avif => save_avif(image, output_path, quality),
+        ImageFormat::Jpeg => save_jpeg(image, output_path, quality, profile),
+        ImageFormat::Png => save_png(image, output_path, quality, profile),
+        ImageFormat::WebP => save_webp(image, output_path, quality, profile),
+        ImageFormat::Avif => save_avif(image, output_path, quality, profile),
         ImageFormat::Svg => Err(OptimizerError::format("SVG cannot be saved as a raster image")),
     }
 }

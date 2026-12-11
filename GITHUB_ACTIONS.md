@@ -111,7 +111,7 @@ Then review the draft release on GitHub and publish it. The full checklist is in
 
 ### Windows build cannot find libvips
 
-`build.rs` stops with the download instructions when `vendor/libvips-native/lib` is missing. Check the cache key and the download step.
+`crates/vips-pipeline/build.rs` stops with the download instructions when `vendor/libvips-native/lib` is missing. Check the cache key and the download step.
 
 ### Release upload issues
 

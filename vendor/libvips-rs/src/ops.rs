@@ -22565,36 +22565,70 @@ pub fn thumbnail_buffer_with_opts(
         let intent_in: i32 = thumbnail_buffer_options.intent as i32;
         let intent_in_name = utils::new_c_string("intent")?;
 
+        // `fail-on` is new in libvips 8.13; it is last in every call below, so
+        // older versions simply stop before it
         let fail_on_in: i32 = thumbnail_buffer_options.fail_on as i32;
-        let fail_on_in_name = utils::new_c_string("fail-on")?;
+        let fail_on_in_name = utils::OptName::new("fail-on", utils::libvips_at_least(8, 13))?;
 
-        let vips_op_response = bindings::vips_thumbnail_buffer(
-            buffer_in,
-            buffer.len() as u64,
-            &mut out_out,
-            width_in,
-            option_string_in_name.as_ptr(),
-            option_string_in.as_ptr(),
-            height_in_name.as_ptr(),
-            height_in,
-            size_in_name.as_ptr(),
-            size_in,
-            no_rotate_in_name.as_ptr(),
-            no_rotate_in,
-            crop_in_name.as_ptr(),
-            crop_in,
-            linear_in_name.as_ptr(),
-            linear_in,
-            import_profile_in_name.as_ptr(),
-            import_profile_in.as_ptr(),
-            export_profile_in_name.as_ptr(),
-            export_profile_in.as_ptr(),
-            intent_in_name.as_ptr(),
-            intent_in,
-            fail_on_in_name.as_ptr(),
-            fail_on_in,
-            NULL,
-        );
+        let has_import = !thumbnail_buffer_options.import_profile.is_empty();
+        let has_export = !thumbnail_buffer_options.export_profile.is_empty();
+
+        // Empty profile strings cause libvips to try opening a file named "",
+        // so we skip passing them to the variadic C call when empty.
+        let vips_op_response = match (has_import, has_export) {
+            (true, true) => bindings::vips_thumbnail_buffer(
+                buffer_in, buffer.len() as u64, &mut out_out, width_in,
+                option_string_in_name.as_ptr(), option_string_in.as_ptr(),
+                height_in_name.as_ptr(), height_in,
+                size_in_name.as_ptr(), size_in,
+                no_rotate_in_name.as_ptr(), no_rotate_in,
+                crop_in_name.as_ptr(), crop_in,
+                linear_in_name.as_ptr(), linear_in,
+                import_profile_in_name.as_ptr(), import_profile_in.as_ptr(),
+                export_profile_in_name.as_ptr(), export_profile_in.as_ptr(),
+                intent_in_name.as_ptr(), intent_in,
+                fail_on_in_name.as_ptr(), fail_on_in,
+                NULL,
+            ),
+            (true, false) => bindings::vips_thumbnail_buffer(
+                buffer_in, buffer.len() as u64, &mut out_out, width_in,
+                option_string_in_name.as_ptr(), option_string_in.as_ptr(),
+                height_in_name.as_ptr(), height_in,
+                size_in_name.as_ptr(), size_in,
+                no_rotate_in_name.as_ptr(), no_rotate_in,
+                crop_in_name.as_ptr(), crop_in,
+                linear_in_name.as_ptr(), linear_in,
+                import_profile_in_name.as_ptr(), import_profile_in.as_ptr(),
+                intent_in_name.as_ptr(), intent_in,
+                fail_on_in_name.as_ptr(), fail_on_in,
+                NULL,
+            ),
+            (false, true) => bindings::vips_thumbnail_buffer(
+                buffer_in, buffer.len() as u64, &mut out_out, width_in,
+                option_string_in_name.as_ptr(), option_string_in.as_ptr(),
+                height_in_name.as_ptr(), height_in,
+                size_in_name.as_ptr(), size_in,
+                no_rotate_in_name.as_ptr(), no_rotate_in,
+                crop_in_name.as_ptr(), crop_in,
+                linear_in_name.as_ptr(), linear_in,
+                export_profile_in_name.as_ptr(), export_profile_in.as_ptr(),
+                intent_in_name.as_ptr(), intent_in,
+                fail_on_in_name.as_ptr(), fail_on_in,
+                NULL,
+            ),
+            (false, false) => bindings::vips_thumbnail_buffer(
+                buffer_in, buffer.len() as u64, &mut out_out, width_in,
+                option_string_in_name.as_ptr(), option_string_in.as_ptr(),
+                height_in_name.as_ptr(), height_in,
+                size_in_name.as_ptr(), size_in,
+                no_rotate_in_name.as_ptr(), no_rotate_in,
+                crop_in_name.as_ptr(), crop_in,
+                linear_in_name.as_ptr(), linear_in,
+                intent_in_name.as_ptr(), intent_in,
+                fail_on_in_name.as_ptr(), fail_on_in,
+                NULL,
+            ),
+        };
         utils::result(
             vips_op_response,
             VipsImage { ctx: out_out },
