@@ -269,6 +269,9 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          # A restored libvips stays as it is even when homebrew-core has a
+          # newer one: on Intel, upgrading means building it all from source.
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
         run: |
           PREFIX="$(brew --prefix)"
 
