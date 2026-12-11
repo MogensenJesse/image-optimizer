@@ -31,26 +31,26 @@ React 19 with Vite and SCSS. It talks to Rust through `invoke()` and `listen()` 
 
 Tauri 2 with a minimal Tokio runtime (`spawn_blocking` only).
 
-| File                 | Role                                                                                          |
-| -------------------- | --------------------------------------------------------------------------------------------- |
-| `main.rs`            | Entry point: logging, plugins, the command handler, libvips startup, vibrancy on macOS        |
-| `commands.rs`        | The `optimize_images` command                                                                 |
-| `error.rs`           | Re-exports the pipeline crate's `OptimizerError`                                              |
-| `types.rs`           | `BatchProgress`, `BatchSummary`; re-exports the crate's `ImageSettings` and `ImageFormat`     |
-| `optimize/mod.rs`    | The parallel batch runner and output planning                                                 |
-| `optimize/svg.rs`    | SVG minification with oxvg                                                                    |
+| File              | Role                                                                                      |
+| ----------------- | ----------------------------------------------------------------------------------------- |
+| `main.rs`         | Entry point: logging, plugins, the command handler, libvips startup, vibrancy on macOS    |
+| `commands.rs`     | The `optimize_images` command                                                             |
+| `error.rs`        | Re-exports the pipeline crate's `OptimizerError`                                          |
+| `types.rs`        | `BatchProgress`, `BatchSummary`; re-exports the crate's `ImageSettings` and `ImageFormat` |
+| `optimize/mod.rs` | The parallel batch runner and output planning                                             |
+| `optimize/svg.rs` | SVG minification with oxvg                                                                |
 
 The libvips pipeline itself is the `vips-pipeline` crate in `crates/vips-pipeline/`, shared with Index (a photo
 browser that exports through it):
 
-| File          | Role                                                                                                  |
-| ------------- | ----------------------------------------------------------------------------------------------------- |
-| `lib.rs`      | `VipsRuntime`, `set_concurrency`, `Outcome`                                                           |
-| `error.rs`    | `OptimizerError` (validation / processing / format), serialized as a plain string for the UI          |
-| `types.rs`    | `ImageSettings`, `ImageFormat`, `OutputFormat`, `ResizeMode`                                          |
-| `raster.rs`   | `optimize`: load, orient, colour-convert, resize                                                      |
-| `encode.rs`   | Quality setting to format-specific save options, and the colour profile the file is tagged with       |
-| `export.rs`   | `export`: one photo (a file or bytes) to one file at a size, format and colour profile (sRGB, P3, own) |
+| File        | Role                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------ |
+| `lib.rs`    | `VipsRuntime`, `set_concurrency`, `Outcome`                                                            |
+| `error.rs`  | `OptimizerError` (validation / processing / format), serialized as a plain string for the UI           |
+| `types.rs`  | `ImageSettings`, `ImageFormat`, `OutputFormat`, `ResizeMode`                                           |
+| `raster.rs` | `optimize`: load, orient, colour-convert, resize                                                       |
+| `encode.rs` | Quality setting to format-specific save options, and the colour profile the file is tagged with        |
+| `export.rs` | `export`: one photo (a file or bytes) to one file at a size, format and colour profile (sRGB, P3, own) |
 
 ### Command contract
 

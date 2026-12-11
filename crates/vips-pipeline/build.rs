@@ -69,11 +69,20 @@ fn main() {
         if let Some(flags) = pkg_config_libs("vips") {
             emit_link_flags(&flags);
         } else {
-            // Fallback when pkg-config is unavailable or vips.pc is not found.
+            // Fallback when pkg-config is unavailable or cannot resolve vips.pc.
             // VIPS_DIR is the Homebrew prefix of vips; libgobject lives in the
-            // glib formula dir, so -L<vips>/lib alone does not always find it.
+            // glib formula dir, so -L<vips>/lib alone does not find it. Homebrew
+            // links every formula's libraries into <brew prefix>/lib, which the
+            // linker searches by itself on Intel Macs (/usr/local) but not on
+            // Apple Silicon (/opt/homebrew).
             if lib_dir.exists() {
                 println!("cargo:rustc-link-search=native={}", lib_dir.display());
+            }
+            if let Some(brew_lib) = command_output("brew", &["--prefix"])
+                .map(|prefix| std::path::Path::new(&prefix).join("lib"))
+                .filter(|dir| dir.is_dir())
+            {
+                println!("cargo:rustc-link-search=native={}", brew_lib.display());
             }
             println!("cargo:rustc-link-lib=vips");
             println!("cargo:rustc-link-lib=gobject-2.0");
@@ -137,18 +146,33 @@ fn copy_dlls_for_dev(vips_dir: &str) {
     }
 }
 
-/// Runs `pkg-config --libs <package>` and returns the flags on success.
+/// Runs `pkg-config --libs <package>` and returns the flags on success. A
+/// failure is shown as a build warning, with pkg-config's reason.
 ///
 /// Builds are native (Homebrew on Apple Silicon and on Intel each have their
 /// own pkg-config search path), so the environment is used as it is.
 fn pkg_config_libs(package: &str) -> Option<String> {
-    std::process::Command::new("pkg-config")
-        .args(["--libs", package])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty())
+    command_output("pkg-config", &["--libs", package])
+}
+
+/// The trimmed output of a command, or `None` (with a build warning) when it
+/// cannot run, fails or prints nothing.
+fn command_output(program: &str, args: &[&str]) -> Option<String> {
+    let line = format!("{program} {}", args.join(" "));
+    match std::process::Command::new(program).args(args).output() {
+        Ok(o) if o.status.success() => {
+            Some(String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty())
+        }
+        Ok(o) => {
+            let why = String::from_utf8_lossy(&o.stderr).split_whitespace().collect::<Vec<_>>().join(" ");
+            println!("cargo:warning=`{line}` failed ({}): {why}", o.status);
+            None
+        }
+        Err(e) => {
+            println!("cargo:warning=`{line}` could not run: {e}");
+            None
+        }
+    }
 }
 
 /// Compiles `libvips_compat.c` into a static archive. `cc` emits the
