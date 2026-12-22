@@ -4,7 +4,7 @@ on:
   push:
     # Tag pushes create the real release drafts.  `main` pushes also run
     # the full build but skip release creation — they exist purely to
-    # populate caches (Rust target/, libvips, x86_64 Homebrew) on the
+    # populate caches (Rust target/, libvips) on the
     # default branch so subsequent tag pushes can restore from them.
     # Without this, every tag is a fully cold build.
     branches: [main]
@@ -243,49 +243,32 @@ jobs:
           Set-Content -Path platform-config.json -Value $json
           echo "config_args=--config platform-config.json" | Out-File -Append -FilePath $env:GITHUB_OUTPUT
 
-      # The cache action extracts with gtar (no sudo) and `brew link` writes
-      # into several directories of /usr/local, so hand it to the runner user.
+      # `brew link` writes into several directories of /usr/local, so hand it to
+      # the runner user.
       - name: Prepare /usr/local (macOS Intel)
         if: runner.os == 'macOS' && runner.arch == 'X64'
         run: sudo chown -R "$(whoami)" /usr/local
 
-      # Homebrew has no Intel bottles of libvips, so on the Intel runner
-      # `brew install vips` compiles libvips and every dependency from source:
-      # well over an hour. The result is packed into one archive (just the
-      # kegs of libvips and its dependencies, not the runner's own formulae)
-      # and cached right after the install, so only a cache miss pays for it.
-      # Bump the key when libvips or a major dependency needs a fresh install.
-      - name: Restore Homebrew kegs (macOS Intel)
-        if: runner.os == 'macOS' && runner.arch == 'X64'
-        id: cache-brew
-        uses: actions/cache/restore@v5
-        with:
-          path: ~/homebrew-kegs.tar.gz
-          key: macos-intel-homebrew-vips-v1
-
-      # Apple Silicon installs a bottle in about two minutes.
+      # Both architectures install bottles, which takes a few minutes. Homebrew
+      # dropped its Intel bottles in September 2026, and compiling libvips and
+      # its dependencies instead takes over an hour and fails. So Intel installs
+      # from a homebrew-core commit of 25 August 2026, where all of them still
+      # have an Intel bottle. libvips stays at 8.18.6 there.
       - name: Install libvips (macOS)
         if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
-          # A restored libvips stays as it is even when homebrew-core has a
-          # newer one: on Intel, upgrading means building it all from source.
-          HOMEBREW_NO_INSTALL_UPGRADE: "1"
+          INTEL_CORE_COMMIT: 9dbd8f2741a24acaf36d58a7524b7b9ef551fd80
         run: |
-          PREFIX="$(brew --prefix)"
-
-          if [ "${{ steps.cache-brew.outputs.cache-hit }}" = "true" ]; then
-            tar -C "$PREFIX" -xzf "$HOME/homebrew-kegs.tar.gz"
-            # Restored kegs are installed but not linked. Keg-only formulae
-            # must not be linked (Homebrew refuses), so filter them out.
-            FORMULAE=$(cat "$PREFIX/kegs.txt")
-            LINKABLE=$(brew info --json=v2 $FORMULAE \
-              | python3 -c 'import json,sys;[print(f["name"]) for f in json.load(sys.stdin).get("formulae",[]) if not f.get("keg_only")]')
-            echo "Re-linking $(echo "$LINKABLE" | grep -c . || true) restored formulae"
-            if [ -n "$LINKABLE" ]; then
-              brew link --overwrite $LINKABLE
-            fi
+          if [ "$RUNNER_ARCH" = "X64" ]; then
+            CORE="$(brew --repository homebrew/core)"
+            git init -q "$CORE"
+            git -C "$CORE" config remote.origin.url https://github.com/Homebrew/homebrew-core
+            git -C "$CORE" fetch -q --depth 1 origin "$INTEL_CORE_COMMIT"
+            git -C "$CORE" checkout -qf FETCH_HEAD
+            # Without this Homebrew ignores the checkout and asks its API
+            export HOMEBREW_NO_INSTALL_FROM_API=1
           fi
 
           brew install vips pkgconf
@@ -293,32 +276,10 @@ jobs:
           # Fail here, not later in the build, if libvips is not usable
           VIPS_PREFIX=$(brew --prefix vips 2>/dev/null || true)
           if [ -z "$VIPS_PREFIX" ] || [ ! -d "$VIPS_PREFIX/lib" ]; then
-            echo "::error::Homebrew vips not available. If the cache is corrupt, bump the cache key (currently 'macos-intel-homebrew-vips-v1')."
+            echo "::error::Homebrew vips not available"
             exit 1
           fi
           echo "VIPS_DIR=$VIPS_PREFIX" >> "$GITHUB_ENV"
-
-          if [ "$RUNNER_ARCH" = "X64" ] && [ "${{ steps.cache-brew.outputs.cache-hit }}" != "true" ]; then
-            # Pack libvips and its runtime dependencies for the cache
-            FORMULAE="vips pkgconf $(brew deps --formula --union vips pkgconf)"
-            echo $FORMULAE | tr ' ' '\n' | sort -u > "$PREFIX/kegs.txt"
-            ENTRIES="kegs.txt"
-            for f in $(cat "$PREFIX/kegs.txt"); do
-              [ -e "$PREFIX/Cellar/$f" ] && ENTRIES="$ENTRIES Cellar/$f"
-              [ -L "$PREFIX/opt/$f" ] && ENTRIES="$ENTRIES opt/$f"
-            done
-            tar -C "$PREFIX" -czf "$HOME/homebrew-kegs.tar.gz" $ENTRIES
-            ls -lh "$HOME/homebrew-kegs.tar.gz"
-          fi
-
-      # Saved before the build, so a later failure does not throw away a
-      # compile that took more than an hour.
-      - name: Save Homebrew kegs (macOS Intel)
-        if: runner.os == 'macOS' && runner.arch == 'X64' && steps.cache-brew.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ~/homebrew-kegs.tar.gz
-          key: macos-intel-homebrew-vips-v1
 
       - name: Stage dylibs (macOS)
         if: runner.os == 'macOS'

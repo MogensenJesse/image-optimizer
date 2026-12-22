@@ -36,7 +36,7 @@ The job is independent of the build job, so a failure does not block a release. 
 | ---------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
 | `windows-latest` | NSIS installer      | x64                                                                                                      |
 | `macos-latest`   | `.dmg` and `.app`   | Apple Silicon (`aarch64`), libvips from a Homebrew bottle                                                |
-| `macos-15-intel` | `.dmg` and `.app`   | Intel (`x86_64`); libvips 8.18.5 from an older Homebrew snapshot (see below)                             |
+| `macos-15-intel` | `.dmg` and `.app`   | Intel (`x86_64`); libvips 8.18.6 from a pinned Homebrew snapshot (see below)                             |
 | `ubuntu-26.04`   | AppImage and `.deb` | Newest Ubuntu, so libvips 8.18. The glibc requirement is high: only about as new as Ubuntu 26.04 runs it |
 
 Common steps, in order: checkout, Node.js 24 (npm cache), `npm ci`, Rust toolchain, Rust cache, then the platform steps below, the changelog step and `tauri-action`.
@@ -52,8 +52,8 @@ Common steps, in order: checkout, Node.js 24 (npm cache), `npm ci`, Rust toolcha
 
 Apple Silicon and Intel are built on separate native runners, so the release has one `.dmg` per architecture (the updater picks the right one). There is no universal binary: it would need an Intel libvips on the Apple Silicon runner.
 
-1. Intel only: give the runner user ownership of `/usr/local` and restore the cached Homebrew kegs
-2. `brew install vips pkgconf` (with `HOMEBREW_NO_AUTO_UPDATE`, so the runner image's Homebrew snapshot is used). Apple Silicon installs a bottle of libvips 8.18.7 in about two minutes. Current Homebrew has no Intel bottles, but the Intel runner image's older snapshot still has them, so it installs libvips 8.18.5 from a bottle in about three minutes. The kegs of libvips and its dependencies (about 360 MB) are packed into `~/homebrew-kegs.tar.gz` and cached right away, so the build keeps working after the image's snapshot moves on. Without that cache a newer Homebrew would compile libvips and all its dependencies on Intel, which takes hours. GitHub drops caches that were not used for 7 days, so after a long pause expect a slow or failing first Intel build
+1. Intel only: give the runner user ownership of `/usr/local`
+2. `brew install vips pkgconf` (with `HOMEBREW_NO_AUTO_UPDATE`, so the runner image's Homebrew is used). Apple Silicon gets the libvips of that image's Homebrew snapshot. Homebrew dropped its Intel bottles in September 2026, and compiling libvips with all its dependencies takes over an hour and fails, so Intel first checks out a fixed homebrew-core commit of 25 August 2026 (`INTEL_CORE_COMMIT` in `build.yml`) and installs libvips 8.18.6 from it. In that commit libvips and all its dependencies have an Intel bottle; by 12 September many no longer did, so do not just move the commit forward. The Intel build therefore gets no newer libvips, and it ends when GitHub removes its Intel runners (announced for 2027)
 3. `scripts/collect-macos-dylibs.sh` copies libvips and its dependency dylibs into `src-tauri/native-libs`, and a `--config` override lists them as bundle frameworks
 4. Rewrite the install names to `@rpath/...` so dyld finds the bundled copies
 5. After the build, mount the `.dmg` and verify that no absolute Homebrew paths remain and that every `@rpath` reference resolves inside `Frameworks/`
@@ -76,12 +76,11 @@ A tag containing a hyphen (for example `v0.7.0-beta.1`) is published as a prerel
 
 ## Caching
 
-| Cache                 | Key                                                                                                                                                                                                         |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| npm                   | `package-lock.json` (built into `setup-node`)                                                                                                                                                               |
-| Rust `target/`        | `Swatinem/rust-cache`, shared key per platform (`rust-aarch64-apple-darwin`, `rust-x86_64-apple-darwin`, `rust-x86_64-pc-windows-msvc`, `rust-x86_64-unknown-linux-gnu`; the lint job has one per platform) |
-| libvips (Windows)     | `libvips-win64-8.18.7`, falls back to any `libvips-win64-*`                                                                                                                                                 |
-| Homebrew kegs (Intel) | `macos-intel-homebrew-vips-v1`; bump to `v2` when vips or a major dependency needs a fresh install                                                                                                          |
+| Cache             | Key                                                                                                                                                                                                         |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| npm               | `package-lock.json` (built into `setup-node`)                                                                                                                                                               |
+| Rust `target/`    | `Swatinem/rust-cache`, shared key per platform (`rust-aarch64-apple-darwin`, `rust-x86_64-apple-darwin`, `rust-x86_64-pc-windows-msvc`, `rust-x86_64-unknown-linux-gnu`; the lint job has one per platform) |
+| libvips (Windows) | `libvips-win64-8.18.7`, falls back to any `libvips-win64-*`                                                                                                                                                 |
 
 ## Secrets
 
