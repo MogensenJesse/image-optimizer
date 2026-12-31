@@ -6,7 +6,7 @@ use tracing::debug;
 use libvips::ops::{self, Access};
 use libvips::VipsImage;
 
-use super::encode::save_image_as;
+use super::encode::{PNG_SMALLEST, save_image_as};
 use super::{Outcome, extract_filename, vips_error_buffer_string};
 use crate::error::{OptimizerError, OptimizerResult};
 use crate::types::{ImageFormat, ImageSettings, Resize, ResizeMode};
@@ -50,7 +50,7 @@ pub fn optimize(input_path: &str, output_path: &str, settings: &ImageSettings) -
     };
 
     let image = to_srgb_if_profiled(image)?;
-    save_image_as(&image, output_path, output_format, settings.quality, "sRGB")?;
+    save_image_as(&image, output_path, output_format, settings.quality, "sRGB", PNG_SMALLEST)?;
 
     let optimized_size = std::fs::metadata(output_path)
         .map(|m| m.len())
