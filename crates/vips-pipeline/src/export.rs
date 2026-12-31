@@ -6,7 +6,7 @@ use libvips::VipsImage;
 use libvips::ops::{self, Angle, Size, ThumbnailBufferOptions, ThumbnailOptions};
 use serde::Deserialize;
 
-use crate::encode::save_image_as;
+use crate::encode::{PNG_QUICK, save_image_as};
 use crate::error::OptimizerResult;
 use crate::raster::{NO_LIMIT, to_profile, to_srgb_if_profiled, vips_err};
 use crate::types::ImageFormat;
@@ -84,7 +84,7 @@ pub fn export(src: &Source, orientation: Option<u32>, out: &Output, path: &str) 
         Profile::P3 => (to_profile(&image, "p3")?, "p3"),
         Profile::Keep => (image, ""),
     };
-    save_image_as(&image, path, out.format, out.quality, profile)
+    save_image_as(&image, path, out.format, out.quality, profile, PNG_QUICK)
 }
 
 /// The box `thumbnail` fits the upright photo into. Only `Scale` needs the
